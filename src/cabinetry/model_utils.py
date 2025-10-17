@@ -1,3 +1,14 @@
+'''
+Author       : Jie Wu j.wu@cern.ch
+Date         : 2025-10-13 11:21:28 +0200
+LastEditors  : Jie Wu j.wu@cern.ch
+LastEditTime : 2025-10-14 02:51:22 +0200
+FilePath     : model_utils.py
+Description  :
+
+Copyright (c) 2025 by everyone, All Rights Reserved.
+'''
+
 """Provides utilities for pyhf models."""
 
 from collections import defaultdict
@@ -66,20 +77,10 @@ class LightConfig:
         """
         # Delete samples being merged from config
         # Flatten all merged samples into a set for O(1) lookups
-        merged_samples_set = {
-            merged_sample
-            for merged_samples_list in sample_update_map.values()
-            for merged_sample in merged_samples_list
-        }
-        merged_samples_indices = [
-            idx
-            for idx, sample in enumerate(self.samples)
-            if sample in merged_samples_set
-        ]
+        merged_samples_set = {merged_sample for merged_samples_list in sample_update_map.values() for merged_sample in merged_samples_list}
+        merged_samples_indices = [idx for idx, sample in enumerate(self.samples) if sample in merged_samples_set]
         self.merged_samples_indices = np.asarray(merged_samples_indices)
-        self.samples = cast(
-            List[str], np.delete(self.samples, merged_samples_indices).tolist()
-        )
+        self.samples = cast(List[str], np.delete(self.samples, merged_samples_indices).tolist())
         # Add new samples at the bottom of stack
         self.samples = cast(
             List[str],
@@ -143,10 +144,7 @@ def _merge_sample_yields(
         # mypy not able to tell that map cannot be None-typed
         # so we have to check
         if sample_update_map is None:
-            raise ValueError(
-                "Something has gone wrong in merging samples."
-                + " Report this to the dev team."
-            )
+            raise ValueError("Something has gone wrong in merging samples." + " Report this to the dev team.")
         # explicit type casting because mypy worries that old_yield
         # will be list(list(float)) or list(float)
         # but this will never happen because of the if condition
@@ -155,13 +153,9 @@ def _merge_sample_yields(
         else:
             old_yield = cast(List[List[float]], old_yields)
         # for each channel, sum together the desired samples
-        summed_sample = np.sum(
-            np.asarray(old_yield)[model.config.merged_samples_indices], axis=0
-        )
+        summed_sample = np.sum(np.asarray(old_yield)[model.config.merged_samples_indices], axis=0)
         # build set of remaining samples and remove the ones already summed
-        remaining_samples: np.ndarray = np.delete(
-            old_yield, model.config.merged_samples_indices, axis=0
-        )
+        remaining_samples: np.ndarray = np.delete(old_yield, model.config.merged_samples_indices, axis=0)
 
         model_yields_one_channel = np.insert(
             remaining_samples,
@@ -206,9 +200,7 @@ class ModelPrediction(NamedTuple):
     label: str
 
 
-def model_and_data(
-    spec: Dict[str, Any], *, asimov: bool = False, include_auxdata: bool = True
-) -> Tuple[pyhf.pdf.Model, List[float]]:
+def model_and_data(spec: Dict[str, Any], *, asimov: bool = False, include_auxdata: bool = True) -> Tuple[pyhf.pdf.Model, List[float]]:
     """Returns model and data for a ``pyhf`` workspace specification.
 
     Args:
@@ -279,14 +271,10 @@ def asimov_data(
         # set POI to custom value, using parameter specified in model or given in kwarg
         poi_index = _poi_index(model, poi_name=poi_name)
         if poi_index is None:
-            raise ValueError(
-                "no POI specified in model, use the poi_name argument to set POI name"
-            )
+            raise ValueError("no POI specified in model, use the poi_name argument to set POI name")
         parameters[poi_index] = poi_value
 
-    asimov_data = pyhf.tensorlib.tolist(
-        model.expected_data(parameters, include_auxdata=include_auxdata)
-    )
+    asimov_data = pyhf.tensorlib.tolist(model.expected_data(parameters, include_auxdata=include_auxdata))
     return asimov_data
 
 
@@ -311,6 +299,13 @@ def asimov_parameters(model: pyhf.pdf.Model) -> np.ndarray:
         if not model.config.param_set(parameter).constrained:
             # unconstrained parameter: use suggested inits (for normfactor/shapefactor)
             inits = model.config.param_set(parameter).suggested_init
+
+        # ! FFs_ modifiers are nominal value 0
+        elif (parameter not in dict(model.config.modifiers)) and ((parameter.find("_decorrelated[") != -1) and (parameter.endswith("]")) or (parameter.startswith("FFs_") and parameter.endswith("]"))):
+            # FFs_: nominal value 0
+            inits = [0.0]
+        # !
+
         elif dict(model.config.modifiers)[parameter] in ["histosys", "normsys"]:
             # histosys/normsys: Gaussian constraint, nominal value 0
             inits = [0.0] * model.config.param_set(parameter).n_parameters
@@ -458,35 +453,22 @@ def yield_stdev(
         down_pars[i_par] -= uncertainty[i_par]
 
         # model distribution per sample with this parameter varied up
-        up_comb = pyhf.tensorlib.to_numpy(
-            model.main_model.expected_data(up_pars, return_by_sample=True)
-        )
+        up_comb = pyhf.tensorlib.to_numpy(model.main_model.expected_data(up_pars, return_by_sample=True))
         # attach another entry with the total model prediction (sum over all samples)
         # indices: sample, bin
         up_comb = np.vstack((up_comb, np.sum(up_comb, axis=0)))
         if sample_update_map is not None:
-            up_comb = _merge_sample_yields(
-                light_model, up_comb.tolist(), one_channel=True
-            )
+            up_comb = _merge_sample_yields(light_model, up_comb.tolist(), one_channel=True)
 
         # turn into list of channels (keep all samples, select correct bins per channel)
         # indices: channel, sample, bin
-        up_yields_per_channel = [
-            up_comb[:, model.config.channel_slices[ch]] for ch in model.config.channels
-        ]
+        up_yields_per_channel = [up_comb[:, model.config.channel_slices[ch]] for ch in model.config.channels]
         # calculate list of yields summed per channel
-        up_yields_channel_sum = np.stack(
-            [
-                np.sum(chan_yields, axis=-1, keepdims=True)
-                for chan_yields in up_yields_per_channel
-            ]
-        )
+        up_yields_channel_sum = np.stack([np.sum(chan_yields, axis=-1, keepdims=True) for chan_yields in up_yields_per_channel])
 
         # reshape to drop bin axis, transpose to turn channel axis into new bin axis
         # (channel, sample, bin) -> (sample, bin) where "bin" becomes channel sums
-        up_yields_channel_sum = up_yields_channel_sum.reshape(
-            up_yields_channel_sum.shape[:-1]
-        ).T
+        up_yields_channel_sum = up_yields_channel_sum.reshape(up_yields_channel_sum.shape[:-1]).T
 
         # concatenate per-channel sums to up_comb (along bin axis)
         up_yields = np.concatenate((up_comb, up_yields_channel_sum), axis=1)
@@ -494,32 +476,18 @@ def yield_stdev(
         up_variations.append(up_yields)
 
         # model distribution per sample with this parameter varied down
-        down_comb = pyhf.tensorlib.to_numpy(
-            model.main_model.expected_data(down_pars, return_by_sample=True)
-        )
+        down_comb = pyhf.tensorlib.to_numpy(model.main_model.expected_data(down_pars, return_by_sample=True))
         # add total prediction (sum over samples)
         down_comb = np.vstack((down_comb, np.sum(down_comb, axis=0)))
         if sample_update_map is not None:
-            down_comb = _merge_sample_yields(
-                light_model, down_comb.tolist(), one_channel=True
-            )
+            down_comb = _merge_sample_yields(light_model, down_comb.tolist(), one_channel=True)
 
         # turn into list of channels
-        down_yields_per_channel = [
-            down_comb[:, model.config.channel_slices[ch]]
-            for ch in model.config.channels
-        ]
+        down_yields_per_channel = [down_comb[:, model.config.channel_slices[ch]] for ch in model.config.channels]
 
         # calculate list of yields summed per channel
-        down_yields_channel_sum = np.stack(
-            [
-                np.sum(chan_yields, axis=-1, keepdims=True)
-                for chan_yields in down_yields_per_channel
-            ]
-        )
-        down_yields_channel_sum = down_yields_channel_sum.reshape(
-            down_yields_channel_sum.shape[:-1]
-        ).T
+        down_yields_channel_sum = np.stack([np.sum(chan_yields, axis=-1, keepdims=True) for chan_yields in down_yields_per_channel])
+        down_yields_channel_sum = down_yields_channel_sum.reshape(down_yields_channel_sum.shape[:-1]).T
 
         down_yields = np.concatenate((down_comb, down_yields_channel_sum), axis=1)
         down_variations.append(down_yields)
@@ -564,10 +532,7 @@ def yield_stdev(
     # convert to standard deviations per bin and per channel
     # add back outer channel dimension for per-bin uncertainty
     # indices: (channel, sample, bin)
-    total_stdev_per_bin = [
-        np.sqrt(total_variance[:, :n_bins][:, model.config.channel_slices[ch]]).tolist()
-        for ch in model.config.channels
-    ]
+    total_stdev_per_bin = [np.sqrt(total_variance[:, :n_bins][:, model.config.channel_slices[ch]]).tolist() for ch in model.config.channels]
     # per-channel: transpose to flip remaining dimensions (channel sums acted as
     # individual bins before)
     # indices: (channel, sample)
@@ -577,9 +542,7 @@ def yield_stdev(
     n_channels = len(model.config.channels)
     total_stdev_bin = [total_stdev_per_bin[i_chan][-1] for i_chan in range(n_channels)]
     log.debug(f"total stdev is {total_stdev_bin}")
-    total_stdev_chan = [
-        total_stdev_per_channel[i_chan][-1] for i_chan in range(n_channels)
-    ]
+    total_stdev_chan = [total_stdev_per_channel[i_chan][-1] for i_chan in range(n_channels)]
     log.debug(f"total stdev per channel is {total_stdev_chan}")
 
     # save to cache
@@ -643,16 +606,11 @@ def prediction(
         np.fill_diagonal(corr_mat, 1.0)
         label = "pre-fit" if label is None else label
 
-    yields_combined = pyhf.tensorlib.to_numpy(
-        model.main_model.expected_data(param_values, return_by_sample=True)
-    )  # all channels concatenated
+    yields_combined = pyhf.tensorlib.to_numpy(model.main_model.expected_data(param_values, return_by_sample=True))  # all channels concatenated
 
     # slice the yields into list of lists (of lists) where first index is channel,
     # second index is sample (and third index is bin)
-    model_yields = [
-        yields_combined[:, model.config.channel_slices[ch]].tolist()
-        for ch in model.config.channels
-    ]
+    model_yields = [yields_combined[:, model.config.channel_slices[ch]].tolist() for ch in model.config.channels]
 
     if sample_update_map is not None:
         model_yields = cast(
@@ -711,9 +669,7 @@ def unconstrained_parameter_count(
     return n_pars
 
 
-def _parameter_index(
-    par_name: str, labels: Union[List[str], Tuple[str, ...]]
-) -> Optional[int]:
+def _parameter_index(par_name: str, labels: Union[List[str], Tuple[str, ...]]) -> Optional[int]:
     """Returns the position of a parameter with a given name in the list of parameters.
 
     Useful together with ``pyhf.pdf._ModelConfig.par_names`` to find the position of a
@@ -734,9 +690,7 @@ def _parameter_index(
     return par_index
 
 
-def _poi_index(
-    model: pyhf.pdf.Model, *, poi_name: Optional[str] = None
-) -> Optional[int]:
+def _poi_index(model: pyhf.pdf.Model, *, poi_name: Optional[str] = None) -> Optional[int]:
     """Returns the index of the POI specified in the argument or the model default.
 
     If a string is given as argument, this takes priority. Otherwise the POI from the
@@ -768,9 +722,7 @@ def _poi_index(
     return poi_index
 
 
-def _strip_auxdata(
-    model: Union[pyhf.pdf.Model, LightModel], data: List[float]
-) -> List[float]:
+def _strip_auxdata(model: Union[pyhf.pdf.Model, LightModel], data: List[float]) -> List[float]:
     """Always returns observed yields, no matter whether data includes auxdata.
 
     Args:
@@ -788,9 +740,7 @@ def _strip_auxdata(
     return data
 
 
-def _data_per_channel(
-    model: Union[pyhf.pdf.Model, LightModel], data: List[float]
-) -> List[List[float]]:
+def _data_per_channel(model: Union[pyhf.pdf.Model, LightModel], data: List[float]) -> List[List[float]]:
     """Returns data split per channel, and strips off auxiliary data if included.
 
     Args:
@@ -805,15 +755,11 @@ def _data_per_channel(
     data_combined = _strip_auxdata(model, data)
 
     # data is indexed by channel (and bin)
-    data_yields = [
-        data_combined[model.config.channel_slices[ch]] for ch in model.config.channels
-    ]
+    data_yields = [data_combined[model.config.channel_slices[ch]] for ch in model.config.channels]
     return data_yields
 
 
-def _filter_channels(
-    model: Union[pyhf.pdf.Model, LightModel], channels: Optional[Union[str, List[str]]]
-) -> List[str]:
+def _filter_channels(model: Union[pyhf.pdf.Model, LightModel], channels: Optional[Union[str, List[str]]]) -> List[str]:
     """Returns a list of channels in a model after applying filtering.
 
     Args:
@@ -835,10 +781,7 @@ def _filter_channels(
         filtered_channels = [ch for ch in channels if ch in model.config.channels]
 
     if filtered_channels == []:
-        log.warning(
-            f"channel(s) {channels} not found in model, available channel(s): "
-            f"{model.config.channels}"
-        )
+        log.warning(f"channel(s) {channels} not found in model, available channel(s): " f"{model.config.channels}")
 
     return filtered_channels
 
@@ -927,15 +870,11 @@ def _modifier_map(
     for channel in model.spec["channels"]:
         for sample in channel["samples"]:
             for modifier in sample["modifiers"]:
-                modifier_map[
-                    (channel["name"], sample["name"], modifier["name"])
-                ].append(modifier["type"])
+                modifier_map[(channel["name"], sample["name"], modifier["name"])].append(modifier["type"])
     return modifier_map
 
 
-def _parameters_maximizing_constraint_term(
-    model: pyhf.pdf.Model, aux_data: List[float]
-) -> List[float]:
+def _parameters_maximizing_constraint_term(model: pyhf.pdf.Model, aux_data: List[float]) -> List[float]:
     """Returns parameters maximizing the constraint term for the given auxiliary data.
 
     Parameters without an associated constraint term are set to their initial value.
@@ -965,10 +904,7 @@ def _parameters_maximizing_constraint_term(
             n_params = model.config.param_set(parname).n_parameters
             if model.config.param_set(parname).pdf_type == "poisson":
                 # auxiliary data for Poisson terms needs rescaling
-                rescale_factors = [
-                    float(rf)
-                    for rf in poisson_factors[i_poisson : i_poisson + n_params]
-                ]
+                rescale_factors = [float(rf) for rf in poisson_factors[i_poisson : i_poisson + n_params]]
                 i_poisson += n_params
             else:
                 rescale_factors = [1.0] * n_params  # no rescaling by default
@@ -976,17 +912,13 @@ def _parameters_maximizing_constraint_term(
             # manually cast, possible cause https://github.com/numpy/numpy/issues/27944
             best_pars += cast(
                 List[float],
-                (
-                    np.asarray(aux_data[i_aux : i_aux + n_params]) / rescale_factors
-                ).tolist(),
+                (np.asarray(aux_data[i_aux : i_aux + n_params]) / rescale_factors).tolist(),
             )
             i_aux += n_params
 
         else:
             # no associated auxdata (free-floating parameters): use init value
-            par_inits = pyhf.tensorlib.tolist(
-                model.config.param_set(parname).suggested_init
-            )
+            par_inits = pyhf.tensorlib.tolist(model.config.param_set(parname).suggested_init)
             # ensure conversion to float https://github.com/scikit-hep/pyhf/issues/2065
             best_pars += [float(par_init) for par_init in par_inits]
     return best_pars
